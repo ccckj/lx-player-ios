@@ -89,3 +89,5 @@ LXPlayer/
   Views/                     # 发现/搜索/歌单/我的/音源管理/播放页/队列
   Resources/                 # Info.plist、Assets.xcassets（图标/强调色）
 ```
+
+构建：GitHub Actions 自动编译未签名 IPA（push 到 main 触发），产物在 Actions 运行页的 Artifacts 下载。
