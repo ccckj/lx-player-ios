@@ -1,0 +1,77 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate app icon if missing
+        run: |
+          ICON="LXPlayer/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          if [ ! -f "$ICON" ]; then
+            python3 - "$ICON" <<'PY'
+          import struct, sys, zlib
+          path = sys.argv[1]
+          size = 1024
+          cx = cy = size / 2
+          r = size * 0.30
+          rows = []
+          for y in range(size):
+              row = bytearray()
+              for x in range(size):
+                  d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+                  if d < r:
+                      row += bytes((250, 45, 72))
+                  else:
+                      row += bytes((18, 18, 20))
+              rows.append(b"\x00" + bytes(row))
+          raw = b"".join(rows)
+          def chunk(tag, data):
+              c = struct.pack(">I", len(data)) + tag + data
+              return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(raw, 6))
+          png += chunk(b"IEND", b"")
+          open(path, "wb").write(png)
+          print("generated", path)
+          PY
+          fi
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild \
+            -project LXPlayer.xcodeproj \
+            -scheme LXPlayer \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build/Build/Products -name "LXPlayer.app" -maxdepth 3 | head -1)
+          echo "App: $APP"
+          test -n "$APP"
+          rm -rf Payload LXPlayer.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry LXPlayer.ipa Payload
+          ls -lh LXPlayer.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LXPlayer-unsigned-ipa
+          path: LXPlayer.ipa
+          if-no-files-found: error
