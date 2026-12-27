@@ -21,8 +21,9 @@ struct ContentView: View {
                 MiniPlayerView {
                     showNowPlaying = true
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 4)
+                .padding(.horizontal, 12)
+                // iOS 26 悬浮 Tab 栏高度约 64+，播放条抬到其上方避免重叠
+                .padding(.bottom, 72)
             }
         }
         .sheet(isPresented: $showNowPlaying) {

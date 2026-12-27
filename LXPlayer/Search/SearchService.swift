@@ -70,6 +70,8 @@ enum SearchService {
             singer: (artists.isEmpty ? legacyArtists : artists).joined(separator: "、"),
             albumName: album.str("name") ?? "",
             albumId: album.int64("id").map { "\($0)" },
+            artistId: (item.array("ar").first ?? item.array("artists").first)?
+                .int64("id").map { "\($0)" },
             coverURL: album.str("picUrl") ?? album.str("blurPicUrl"),
             duration: durationMs > 0 ? durationMs / 1000 : nil,
             qualities: Array(Set(qualities)).sorted()
@@ -207,53 +209,43 @@ enum SearchService {
     // MARK: - 酷狗 kg
 
     private static func searchKugou(_ keyword: String, page: Int) async throws -> [Song] {
+        // 旧 songsearch 接口已返回空列表，改用移动端接口（实测可用）
         let json = try await HTTPClient.getJSON(
-            "https://songsearch.kugou.com/song_search_v2",
+            "http://mobilecdn.kugou.com/api/v3/search/song",
             query: [
+                "format": "json",
                 "keyword": keyword,
                 "page": "\(page)",
                 "pagesize": "30",
-                "userid": "-1",
-                "clientver": "",
-                "platform": "WebFilter",
-                "tag": "em",
-                "filter": "2",
-                "iscorrection": "1",
-                "privilege_filter": "0",
+                "showtype": "1",
             ]
         )
-        let list = json.dict("data")?.array("lists") ?? []
+        let list = json.dict("data")?.array("info") ?? []
         return list.compactMap { item in
-            guard let hash = item.str("FileHash"),
-                  let name = item.str("SongName") else { return nil }
+            guard let hash = item.str("hash"),
+                  let name = item.str("songname") else { return nil }
             var qualities: [Quality] = [.k128]
             var qualityHashes: [String: String] = [Quality.k128.rawValue: hash]
-            if let hq = item.str("HQFileHash"), !hq.isEmpty, hq != hash {
+            if let hq = item.str("320hash"), !hq.isEmpty, hq != hash {
                 qualities.append(.k320)
                 qualityHashes[Quality.k320.rawValue] = hq
             }
-            if let sq = item.str("SQFileHash"), !sq.isEmpty {
+            if let sq = item.str("sqhash"), !sq.isEmpty {
                 qualities.append(.flac)
                 qualityHashes[Quality.flac.rawValue] = sq
             }
-            if let res = item.str("ResFileHash"), !res.isEmpty {
-                qualities.append(.flac24bit)
-                qualityHashes[Quality.flac24bit.rawValue] = res
-            }
-            let image = item.str("Image")?
-                .replacingOccurrences(of: "{size}", with: "400")
             return Song(
-                songmid: item.str("Audioid") ?? hash,
+                songmid: item.int64("audio_id").map { "\($0)" } ?? hash,
                 platform: .kg,
                 name: HTTPClient.stripHTML(name),
-                singer: HTTPClient.stripHTML(item.str("SingerName") ?? ""),
-                albumName: HTTPClient.stripHTML(item.str("AlbumName") ?? ""),
-                albumId: item.str("AlbumID"),
-                coverURL: image,
-                duration: item.int("Duration"),
+                singer: HTTPClient.stripHTML(item.str("singername") ?? ""),
+                albumName: HTTPClient.stripHTML(item.str("album_name") ?? ""),
+                albumId: item.str("album_id"),
+                coverURL: nil,
+                duration: item.int("duration"),
                 qualities: qualities,
                 hash: hash,
-                albumAudioId: item.str("MixSongID"),
+                albumAudioId: item.int64("album_audio_id").map { "\($0)" },
                 qualityHashes: qualityHashes
             )
         }
@@ -359,6 +351,7 @@ enum SearchService {
 
     struct DiscoverData {
         var recommended: [RemotePlaylist] = []
+        var charts: [RemotePlaylist] = []
         var hotSongs: [Song] = []
     }
 
@@ -373,10 +366,30 @@ enum SearchService {
     static func discover() async -> DiscoverData {
         var data = DiscoverData()
         async let recommended = fetchRecommendedPlaylists()
+        async let chartList = fetchCharts()
         async let hot = fetchPlaylistSongs(id: "3778678")
         data.recommended = (try? await recommended) ?? []
+        data.charts = (try? await chartList) ?? []
         data.hotSongs = Array(((try? await hot) ?? []).prefix(20))
         return data
+    }
+
+    /// 全部官方排行榜（真实封面/更新频率），失败时回退到内置四榜
+    static func fetchCharts() async throws -> [RemotePlaylist] {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/toplist",
+            headers: ["Referer": "https://music.163.com/"]
+        )
+        let list = json.array("list").compactMap { item -> RemotePlaylist? in
+            guard let id = item.int64("id"), let name = item.str("name") else { return nil }
+            return RemotePlaylist(
+                id: "\(id)",
+                name: name,
+                coverURL: item.str("coverImgUrl"),
+                playCount: item.int64("playCount")
+            )
+        }
+        return list.isEmpty ? charts : list
     }
 
     static func fetchRecommendedPlaylists() async throws -> [RemotePlaylist] {
@@ -404,5 +417,147 @@ enum SearchService {
         )
         let tracks = json.dict("result")?.array("tracks") ?? []
         return tracks.compactMap { parseNetEaseSong($0) }
+    }
+}
+
+
+// MARK: - 歌手 / 专辑 / 歌单广场 / 评论（网易云公开接口）
+
+struct ArtistInfo: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var coverURL: String?
+    var brief: String?
+    var cover: URL? { coverURL.flatMap { URL(string: $0) } }
+}
+
+struct AlbumInfo: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var coverURL: String?
+    var publishTime: Int64?
+    var cover: URL? { coverURL.flatMap { URL(string: $0) } }
+    var yearText: String? {
+        guard let publishTime, publishTime > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(publishTime) / 1000)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+}
+
+struct SongComment: Identifiable {
+    var id: String
+    var nickname: String
+    var avatarURL: String?
+    var content: String
+    var likedCount: Int
+    var timeText: String
+}
+
+extension SearchService {
+    /// 歌手详情 + 热门歌曲
+    static func fetchArtist(id: String) async throws -> (ArtistInfo, [Song]) {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/artist/\(id)",
+            headers: ["Referer": "https://music.163.com/"])
+        let a = json.dict("artist") ?? [:]
+        let info = ArtistInfo(
+            id: id,
+            name: a.str("name") ?? "歌手",
+            coverURL: a.str("picUrl") ?? a.str("img1v1Url"),
+            brief: a.str("briefDesc"))
+        let songs = json.array("hotSongs").compactMap { parseNetEaseSong($0) }
+        return (info, songs)
+    }
+
+    /// 按歌手名找歌手 ID（非网易云歌曲点歌手时用）
+    static func searchArtistId(name: String) async -> String? {
+        let json = try? await HTTPClient.postFormJSON(
+            "https://music.163.com/api/cloudsearch/pc",
+            form: ["s": name, "type": "100", "offset": "0", "limit": "1", "total": "true"],
+            headers: ["Referer": "https://music.163.com/"])
+        return json?.dict("result")?.array("artists").first?
+            .int64("id").map { "\($0)" }
+    }
+
+    /// 歌手专辑列表
+    static func fetchArtistAlbums(id: String) async throws -> [AlbumInfo] {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/artist/albums/\(id)",
+            query: ["limit": "50", "offset": "0"],
+            headers: ["Referer": "https://music.163.com/"])
+        return json.array("hotAlbums").compactMap { item in
+            guard let albumId = item.int64("id"),
+                  let name = item.str("name") else { return nil }
+            return AlbumInfo(id: "\(albumId)", name: name,
+                             coverURL: item.str("picUrl"),
+                             publishTime: item.int64("publishTime"))
+        }
+    }
+
+    /// 专辑详情 + 曲目
+    static func fetchAlbum(id: String) async throws -> (AlbumInfo, [Song]) {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/album/\(id)",
+            headers: ["Referer": "https://music.163.com/"])
+        let a = json.dict("album") ?? [:]
+        let info = AlbumInfo(id: id, name: a.str("name") ?? "专辑",
+                             coverURL: a.str("picUrl"),
+                             publishTime: a.int64("publishTime"))
+        let songs = a.array("songs").compactMap { parseNetEaseSong($0) }
+        return (info, songs)
+    }
+
+    /// 歌单广场分类
+    static func fetchPlaylistCategories() async throws -> [String] {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/playlist/catalogue",
+            headers: ["Referer": "https://music.163.com/"])
+        let names = json.array("sub").compactMap { $0.str("name") }
+        return names.isEmpty ? ["华语", "流行", "摇滚", "民谣", "电子", "欧美", "日语", "韩语"] : names
+    }
+
+    /// 按分类拉歌单
+    static func fetchPlaylists(category: String, page: Int = 1) async throws -> [RemotePlaylist] {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/playlist/list",
+            query: ["cat": category, "limit": "30",
+                    "offset": "\((page - 1) * 30)", "order": "hot"],
+            headers: ["Referer": "https://music.163.com/"])
+        return json.array("playlists").compactMap { item in
+            guard let id = item.int64("id"), let name = item.str("name") else { return nil }
+            return RemotePlaylist(id: "\(id)", name: name,
+                                  coverURL: item.str("coverImgUrl"),
+                                  playCount: item.int64("playCount"))
+        }
+    }
+
+    /// 歌曲评论（热评 + 最新）
+    static func fetchComments(songId: String) async throws -> (total: Int, hot: [SongComment], latest: [SongComment]) {
+        let json = try await HTTPClient.getJSON(
+            "https://music.163.com/api/v1/resource/comments/R_SO_4_\(songId)",
+            query: ["limit": "30"],
+            headers: ["Referer": "https://music.163.com/"])
+        func parse(_ list: [[String: Any]]) -> [SongComment] {
+            list.compactMap { item in
+                guard let content = item.str("content") else { return nil }
+                let user = item.dict("user") ?? [:]
+                let time = item.int64("time") ?? 0
+                let date = Date(timeIntervalSince1970: TimeInterval(time) / 1000)
+                let formatter = DateFormatter()
+                formatter.dateFormat = "yyyy-MM-dd"
+                return SongComment(
+                    id: item.int64("commentId").map { "\($0)" } ?? UUID().uuidString,
+                    nickname: user.str("nickname") ?? "用户",
+                    avatarURL: user.str("avatarUrl"),
+                    content: content,
+                    likedCount: item.int("likedCount") ?? 0,
+                    timeText: time > 0 ? formatter.string(from: date) : "")
+            }
+        }
+        return (json.int("total") ?? 0,
+                parse(json.array("hotComments")),
+                parse(json.array("comments")))
     }
 }

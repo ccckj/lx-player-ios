@@ -50,10 +50,17 @@ struct SongRow: View {
     let song: Song
     var queue: [Song] = []
     var showIndex: Int?
+    var showPlatform: Bool = false
 
     @EnvironmentObject private var player: PlayerManager
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var downloads: DownloadManager
+    @State private var sheet: SongSheet?
+
+    enum SongSheet: Identifiable {
+        case artist, album, comments
+        var id: Int { hashValue }
+    }
 
     private var isCurrent: Bool { player.currentSong?.id == song.id }
 
@@ -82,8 +89,9 @@ struct SongRow: View {
                                 .foregroundStyle(.red)
                         }
                     }
-                    Text(song.singer.isEmpty ? song.albumName
-                         : "\(song.singer) · \(song.albumName)")
+                    Text((showPlatform ? "[\(song.platform.displayName)] " : "")
+                         + (song.singer.isEmpty ? song.albumName
+                            : "\(song.singer) · \(song.albumName)"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -111,6 +119,24 @@ struct SongRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .artist:
+                NavigationStack {
+                    ArtistView(artistId: song.platform == .wy ? song.artistId : nil,
+                               artistName: song.singer)
+                }
+            case .album:
+                NavigationStack {
+                    AlbumView(album: AlbumInfo(id: song.albumId ?? "",
+                                               name: song.albumName,
+                                               coverURL: song.coverURL,
+                                               publishTime: nil))
+                }
+            case .comments:
+                CommentsView(song: song)
+            }
+        }
         .contextMenu {
             Button {
                 library.toggleFavorite(song)
@@ -137,6 +163,28 @@ struct SongRow: View {
                           systemImage: "arrow.down.circle")
                 }
                 .disabled(downloads.isDownloading(song))
+            }
+            if !song.singer.isEmpty {
+                Button {
+                    sheet = .artist
+                } label: {
+                    Label("歌手：\(song.singer)", systemImage: "person")
+                }
+            }
+            if song.platform == .wy, let albumId = song.albumId {
+                Button {
+                    sheet = .album
+                } label: {
+                    Label("专辑：\(song.albumName)", systemImage: "square.stack")
+                }
+                .disabled(albumId.isEmpty)
+            }
+            if song.platform == .wy {
+                Button {
+                    sheet = .comments
+                } label: {
+                    Label("评论", systemImage: "text.bubble")
+                }
             }
             Button {
                 player.play(song: song, in: queue.isEmpty ? [song] : queue)

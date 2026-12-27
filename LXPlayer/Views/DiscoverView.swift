@@ -74,8 +74,22 @@ struct DiscoverView: View {
 
     private var recommendedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("推荐歌单")
-                .font(.title3.weight(.bold))
+            HStack {
+                Text("推荐歌单")
+                    .font(.title3.weight(.bold))
+                Spacer()
+                NavigationLink {
+                    PlaylistSquareView()
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("歌单广场")
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.red)
+                }
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(data.recommended) { playlist in
@@ -83,19 +97,20 @@ struct DiscoverView: View {
                             RemotePlaylistView(playlist: playlist)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                CoverImage(url: playlist.cover, size: 140, cornerRadius: 10)
+                                CoverImage(url: playlist.cover, size: 150, cornerRadius: 12)
                                 Text(playlist.name)
-                                    .font(.subheadline)
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
+                                    .frame(height: 40, alignment: .topLeading)
                                 if let count = playlist.playCountText {
                                     Text("\(count) 次播放")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .frame(width: 140, alignment: .leading)
+                            .frame(width: 150, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
@@ -108,29 +123,23 @@ struct DiscoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("排行榜")
                 .font(.title3.weight(.bold))
-            LazyVGrid(
-                columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12
-            ) {
-                ForEach(SearchService.charts) { chart in
-                    NavigationLink {
-                        RemotePlaylistView(playlist: chart)
-                    } label: {
-                        HStack {
-                            Image(systemName: "chart.bar.fill")
-                                .foregroundStyle(.red)
-                            Text(chart.name)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(data.charts.isEmpty ? SearchService.charts : data.charts) { chart in
+                        NavigationLink {
+                            RemotePlaylistView(playlist: chart)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                CoverImage(url: chart.cover, size: 120, cornerRadius: 12)
+                                Text(chart.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .frame(width: 120, alignment: .leading)
+                            }
                         }
-                        .padding(14)
-                        .background(Color(.secondarySystemBackground),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }

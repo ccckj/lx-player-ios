@@ -174,7 +174,7 @@ struct PlaylistDetailView: View {
         .listStyle(.plain)
         .navigationTitle(playlist?.name ?? "歌单")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         renameText = playlist?.name ?? ""
@@ -182,10 +182,10 @@ struct PlaylistDetailView: View {
                     } label: {
                         Label("重命名", systemImage: "pencil")
                     }
-                    EditButton()
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
+                EditButton()
             }
         }
         .alert("重命名歌单", isPresented: $showRename) {

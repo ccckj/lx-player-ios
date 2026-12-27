@@ -142,6 +142,18 @@ final class PlayerManager: ObservableObject {
         startCurrent()
     }
 
+    /// 以当前偏好音质重新加载当前歌曲（播放页切音质 / 失败重试）
+    func reloadCurrent() {
+        guard currentSong != nil else { return }
+        let resumeTime = currentTime
+        startCurrent()
+        if resumeTime > 3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.seek(to: resumeTime)
+            }
+        }
+    }
+
     func seek(to time: TimeInterval) {
         let target = CMTime(seconds: max(0, time), preferredTimescale: 600)
         player.seek(to: target) { [weak self] _ in

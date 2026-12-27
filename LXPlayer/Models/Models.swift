@@ -86,6 +86,7 @@ struct Song: Codable, Identifiable, Hashable {
     var singer: String
     var albumName: String
     var albumId: String?
+    var artistId: String?
     var coverURL: String?
     /// 时长（秒），未知为 nil
     var duration: Int?
